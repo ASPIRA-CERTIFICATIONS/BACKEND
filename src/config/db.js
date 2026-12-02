@@ -1,0 +1,12 @@
+const mongoose = require('mongoose');
+
+mongoose.set('strictQuery', true);
+
+async function connectDB(uri = process.env.MONGODB_URI) {
+  if (!uri) throw new Error('MONGODB_URI is not set. Copy .env.example to .env and fill it in.');
+  await mongoose.connect(uri, { serverSelectionTimeoutMS: 10000 });
+  console.log(`[db] connected to ${mongoose.connection.host}/${mongoose.connection.name}`);
+  return mongoose.connection;
+}
+
+module.exports = { connectDB };

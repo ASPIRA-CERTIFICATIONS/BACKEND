@@ -102,8 +102,13 @@ function createApp() {
   // Optional: serve the production React build from the same server
   const dist = path.join(__dirname, '..', '..', 'Frontend', 'dist');
   if (process.env.SERVE_FRONTEND === 'true' && fs.existsSync(dist)) {
-    app.use(express.static(dist, { index: false, maxAge: '7d' }));
-    app.get('*', (req, res) => res.sendFile(path.join(dist, 'index.html')));
+    app.use(express.static(dist, { index: false, redirect: false, maxAge: '7d' }));
+    // pre-rendered article pages (dist/insights/<slug>/index.html, written at build time) – full HTML for crawlers
+    app.get('*', (req, res) => {
+      const page = path.join(dist, path.normalize(decodeURIComponent(req.path)).replace(/^([/\\]*\.\.)+/, ''), 'index.html');
+      if (page.startsWith(dist + path.sep) && fs.existsSync(page)) return res.sendFile(page);
+      res.sendFile(path.join(dist, 'index.html'));
+    });
   }
 
   app.use(notFound);

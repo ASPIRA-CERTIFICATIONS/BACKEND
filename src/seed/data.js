@@ -752,6 +752,8 @@ const posts = [];
 
 // The 12 articles from the old WordPress blog (text unchanged; see wp-posts.js)
 posts.push(...require('./wp-posts').WP_POSTS);
+// Insights & guides articles (HTML guides on /insights/<slug>, email to read past the preview)
+posts.push(...require('./insights').INSIGHTS);
 
 /* Policies.
  * Quality, Impartiality and Confidentiality: copied word-for-word from the live WordPress site

@@ -154,7 +154,7 @@ seo.get(
     const base = siteUrl();
     const [services, posts, cases, policyDocs] = await Promise.all([
       Service.find({ status: 'published' }).select('slug updatedAt').lean(),
-      Post.find({ status: 'published' }).select('slug updatedAt').lean(),
+      Post.find({ status: 'published' }).select('slug section updatedAt').lean(),
       CaseStudy.find({ status: 'published' }).select('slug updatedAt').lean(),
       Policy.find({ published: true }).select('slug updatedAt').lean(),
     ]);
@@ -165,7 +165,7 @@ seo.get(
       ([p, pr, cf]) => `<url><loc>${esc(base + p)}</loc><lastmod>${today}</lastmod><changefreq>${cf}</changefreq><priority>${pr}</priority></url>`
     ).concat(
       services.map((x) => entry(`/services/${x.slug}`, x.updatedAt, '0.9')),
-      posts.map((x) => entry(`/blog/${x.slug}`, x.updatedAt, '0.6')),
+      posts.map((x) => entry(`/${x.section === 'insights' ? 'insights' : 'blog'}/${x.slug}`, x.updatedAt, x.section === 'insights' ? '0.8' : '0.6')),
       cases.map((x) => entry(`/case-studies/${x.slug}`, x.updatedAt, '0.6')),
       policyDocs.map((x) => entry(`/policies/${x.slug}`, x.updatedAt, '0.4'))
     );

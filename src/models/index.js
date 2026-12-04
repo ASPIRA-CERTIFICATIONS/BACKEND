@@ -194,10 +194,16 @@ const postSchema = new Schema(
     publishedAt: { type: Date },
     status: { type: String, enum: ['published', 'draft'], default: 'draft' },
     seo: { title: String, description: String },
+    // 'insights' = long-form guide on /insights/<slug> (readers give their email to read past the preview)
+    section: { type: String, enum: ['blog', 'insights'], default: 'blog' },
+    series: { type: String, trim: true, maxlength: 120, default: '' }, // e.g. "Green audit guide · Part 1 of 2"
+    gate: { type: Boolean, default: true }, // insights only: ask for an email to read the rest
+    readMinutes: { type: Number }, // worked out from the text on save
   },
   { timestamps: true }
 );
 postSchema.index({ status: 1, publishedAt: -1 });
+postSchema.index({ section: 1, status: 1, publishedAt: -1 });
 
 /* ---------------- Case study (verified projects only) ---------------- */
 const caseStudySchema = new Schema(

@@ -34,17 +34,25 @@ const postSchema = z.object({
   publishedAt: dateOpt,
   status: z.enum(['published', 'draft']).optional(),
   seo: z.object({ title: optStr, description: optStr }).optional(),
+  section: z.enum(['blog', 'insights']).optional(),
+  series: s.max(120).optional().or(z.literal('')),
+  gate: z.boolean().optional(),
 });
+/** reading time at ~200 words a minute */
+const readMinutes = (md) => Math.max(1, Math.round(String(md || '').replace(/[#>*|_\[\]()-]/g, ' ').split(/\s+/).filter(Boolean).length / 200));
 const prepPost = (b) => {
   const out = { ...b, slug: toSlug(b.slug || b.title) };
   if (out.status === 'published' && !out.publishedAt) out.publishedAt = new Date();
+  if (out.content != null) out.readMinutes = readMinutes(out.content);
   return out;
 };
+/** blog list = everything that is not an insights guide (older posts have no section) */
+const sectionFilter = (q) => (q === 'insights' ? { section: 'insights' } : { section: { $ne: 'insights' } });
 
 posts.get(
   '/',
   ah(async (req, res) => {
-    const filter = { status: 'published' };
+    const filter = { status: 'published', ...sectionFilter(req.query.section) };
     if (req.query.category) filter.category = String(req.query.category);
     const limit = Math.min(50, parseInt(req.query.limit, 10) || 50);
     const items = await Post.find(filter).select('-content -__v').sort({ publishedAt: -1 }).limit(limit).lean();
@@ -76,12 +84,49 @@ posts.get(
   ah(async (req, res) => {
     const item = await Post.findOne({ slug: String(req.params.slug).toLowerCase(), status: 'published' }).select('-__v').lean();
     if (!item) throw new HttpError(404, 'Article not found');
-    const related = await Post.find({ status: 'published', slug: { $ne: item.slug }, category: item.category })
-      .select('title slug excerpt coverImage publishedAt category')
+    const related = await Post.find({ status: 'published', slug: { $ne: item.slug }, ...(item.section === 'insights' ? { section: 'insights' } : { category: item.category, ...sectionFilter() }) })
+      .select('title slug excerpt coverImage publishedAt category section series readMinutes')
       .sort({ publishedAt: -1 })
       .limit(3)
       .lean();
     res.json({ ...item, related });
+  })
+);
+
+/* Insights guides: the reader gives an email to read past the preview – recorded as a lead */
+const unlockLimiter = rateLimit({ windowMs: 10 * 60 * 1000, limit: Number(process.env.DOWNLOAD_RATE_LIMIT) || 20, standardHeaders: 'draft-7', legacyHeaders: false, message: { error: 'Too many requests. Please try again shortly.' } });
+const unlockSchema = z.object({
+  email: z.string().trim().toLowerCase().email('Please enter a valid email address').max(160),
+  name: s.max(120).optional().or(z.literal('')),
+  website: z.string().max(200).optional(), // honeypot – real people leave it empty
+});
+posts.post(
+  '/:slug/unlock',
+  unlockLimiter,
+  validate(unlockSchema),
+  ah(async (req, res) => {
+    const item = await Post.findOne({ slug: String(req.params.slug).toLowerCase(), status: 'published' }).select('title slug section').lean();
+    if (!item) throw new HttpError(404, 'Article not found');
+    if (!req.body.website) {
+      const message = `Read the article: ${item.title}`;
+      const since = new Date(Date.now() - 30 * 24 * 3600 * 1000);
+      // one lead per reader per article per month
+      const seen = await Enquiry.findOne({ type: 'download', email: req.body.email, message, createdAt: { $gte: since } }).select('_id').lean();
+      if (!seen) {
+        await Enquiry.create({
+          type: 'download',
+          channel: 'form',
+          name: req.body.name || req.body.email.split('@')[0],
+          email: req.body.email,
+          service: item.title,
+          message,
+          sourcePage: `/${item.section === 'insights' ? 'insights' : 'blog'}/${item.slug}`,
+          ip: req.ip,
+          userAgent: String(req.headers['user-agent'] || '').slice(0, 300),
+        });
+      }
+    }
+    res.json({ ok: true });
   })
 );
 

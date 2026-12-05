@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const multer = require('multer');
+const { savePrivate, removeStored, readStored } = require('../utils/fileStore');
 const rateLimit = require('express-rate-limit');
 const { z } = require('zod');
 const { Job, Application } = require('../models');
@@ -68,7 +69,11 @@ function looksLikeDocument(filePath, mime) {
   if (mime === 'application/msword') return buf.equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]));
   return buf[0] === 0x50 && buf[1] === 0x4b; // .docx is a ZIP container ("PK")
 }
-const removeFile = (f) => f && fs.promises.unlink(path.join(RESUME_DIR, path.basename(f))).catch(() => {});
+const removeFile = async (f) => {
+  if (!f) return;
+  await fs.promises.unlink(path.join(RESUME_DIR, path.basename(f))).catch(() => {});
+  await removeStored({ filename: f });
+};
 
 const normaliseMobile = (v) => {
   const d = String(v || '').replace(/\D/g, '').replace(/^(?:91|0)(?=\d{10}$)/, '');
@@ -124,6 +129,7 @@ applications.post(
       let job;
       if (b.job && /^[a-f0-9]{24}$/i.test(b.job)) job = await Job.findOne({ _id: b.job, published: true }).lean();
 
+      await savePrivate(file); // the server disk is wiped on restart – keep a private copy in the database
       const reference = `APP-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
       await Application.create({
         reference,
@@ -188,11 +194,13 @@ applications.get(
     const a = await Application.findById(req.params.id).lean();
     if (!a?.resume?.file) throw new HttpError(404, 'Resume not found');
     const full = path.join(RESUME_DIR, path.basename(a.resume.file));
-    if (!fs.existsSync(full)) throw new HttpError(404, 'Resume file is missing on the server');
     const ext = path.extname(a.resume.file);
     const safeName = `${String(a.name).replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'applicant'}-resume${ext}`;
     res.setHeader('Cache-Control', 'no-store');
-    res.download(full, safeName);
+    if (fs.existsSync(full)) return res.download(full, safeName);
+    const stored = await readStored(a.resume.file, { allowPrivate: true });
+    if (!stored) throw new HttpError(404, 'Resume file is missing on the server');
+    res.attachment(safeName).type(stored.mime).end(stored.data);
   })
 );
 

@@ -62,6 +62,7 @@ function createApp() {
   });
 
   app.use('/uploads', express.static(UPLOAD_DIR, { maxAge: '30d', index: false }));
+  app.use('/uploads', require('./utils/fileStore').serveStored()); // copies kept in MongoDB survive server restarts
   app.use('/uploads', (req, res) => res.status(404).type('text/plain').send('Not found'));
 
   app.get('/api/health', (req, res) =>

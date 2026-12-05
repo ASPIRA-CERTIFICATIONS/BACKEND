@@ -4,6 +4,7 @@ const path = require('path');
 const { z } = require('zod');
 const { Setting, Media, Enquiry, Service, Testimonial, Client, Certificate, Accreditation, Post, CaseStudy, Resource, Application, Job, GalleryItem, Policy } = require('../models');
 const { ah, HttpError, requireAuth, validate, upload, UPLOAD_DIR } = require('../middleware');
+const { saveUpload, removeStored } = require('../utils/fileStore');
 
 /* ================= Settings ================= */
 const settings = express.Router();
@@ -46,9 +47,13 @@ media.post(
   upload.array('files', 10),
   ah(async (req, res) => {
     if (!req.files?.length) throw new HttpError(400, 'No files received');
+    const saved = [];
+    for (const f of req.files) saved.push(await saveUpload(f));
     const docs = await Media.insertMany(
-      req.files.map((f) => ({
-        url: `/uploads/${f.filename}`,
+      req.files.map((f, i) => ({
+        url: saved[i].url,
+        publicId: saved[i].publicId,
+        resourceType: saved[i].resourceType,
         filename: f.filename,
         originalName: f.originalname,
         mimeType: f.mimetype,
@@ -78,6 +83,7 @@ media.delete(
     if (!doc) throw new HttpError(404, 'File not found');
     const file = path.join(UPLOAD_DIR, path.basename(doc.filename || ''));
     await fs.unlink(file).catch(() => {});
+    await removeStored(doc);
     res.json({ ok: true });
   })
 );

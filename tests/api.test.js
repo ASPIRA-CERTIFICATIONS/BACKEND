@@ -37,6 +37,13 @@ beforeEach(() => {
 });
 
 const app = createApp();
+
+// Uploaded-file copies (utils/fileStore) live in their own collection – keep it in memory for the tests
+const { StoredFile } = require('../src/utils/fileStore');
+const stored = new Map();
+StoredFile.updateOne = async (f, u) => (stored.set(f.name, { name: f.name, ...u.$set }), { acknowledged: true });
+StoredFile.findOne = (f) => q(stored.get(f.name) || null);
+StoredFile.deleteOne = async (f) => (stored.delete(f.name), { deletedCount: 1 });
 const token = jwt.sign({ sub: '64b000000000000000000001', email: 'a@b.com', name: 'Admin', role: 'admin' }, process.env.JWT_SECRET);
 const auth = { Authorization: `Bearer ${token}` };
 
@@ -479,4 +486,68 @@ test('pages: save draft then publish copies draft to published', async () => {
   assert.equal(p.status, 200);
   assert.equal(p.body.published.length, 2);
   assert.ok(p.body.publishedAt);
+});
+
+test('uploads: a copy is kept in the database and served after the disk is wiped', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { UPLOAD_DIR } = require('../src/middleware');
+  stub(models.Media, 'insertMany', async (docs) => docs);
+  const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a5d20000000049454e44ae426082', 'hex');
+  const up = await request(app).post('/api/media').set('Authorization', `Bearer ${token}`).attach('files', png, { filename: 'dot.png', contentType: 'image/png' });
+  assert.equal(up.status, 201);
+  const url = up.body[0].url;
+  assert.match(url, /^\/uploads\//);
+  fs.unlinkSync(path.join(UPLOAD_DIR, path.basename(url))); // simulate Render wiping the disk
+  const r = await request(app).get(url);
+  assert.equal(r.status, 200);
+  assert.equal(r.headers['content-type'], 'image/png');
+  assert.ok(Buffer.compare(r.body, png) === 0);
+});
+
+test('uploads: private files (resumes) are never served publicly', async () => {
+  const { savePrivate, readStored } = require('../src/utils/fileStore');
+  const fs = require('fs');
+  const tmp = require('os').tmpdir() + '/resume-test.pdf';
+  fs.writeFileSync(tmp, '%PDF-1.4 test');
+  await savePrivate({ path: tmp, filename: 'resume-test.pdf', mimetype: 'application/pdf', size: 13 });
+  assert.equal((await request(app).get('/uploads/resume-test.pdf')).status, 404);
+  assert.ok(await readStored('resume-test.pdf', { allowPrivate: true }));
+});
+
+test('uploads: Cloudinary is used when its keys are set', async () => {
+  const { saveUpload, sign } = require('../src/utils/fileStore');
+  const fs = require('fs');
+  const tmp = require('os').tmpdir() + '/cloud-test.png';
+  fs.writeFileSync(tmp, 'x');
+  process.env.CLOUDINARY_URL = 'cloudinary://123:secretABC@democloud';
+  const realFetch = global.fetch;
+  let call;
+  global.fetch = async (url, opts) => ((call = { url, body: opts.body }), { ok: true, json: async () => ({ secure_url: 'https://res.cloudinary.com/democloud/image/upload/v1/aspira/cloud-test.png', public_id: 'aspira/cloud-test' }) });
+  try {
+    const out = await saveUpload({ path: tmp, filename: 'cloud-test.png', mimetype: 'image/png', size: 1 });
+    assert.equal(out.url, 'https://res.cloudinary.com/democloud/image/upload/v1/aspira/cloud-test.png');
+    assert.equal(call.url, 'https://api.cloudinary.com/v1_1/democloud/image/upload');
+    const ts = call.body.get('timestamp');
+    assert.equal(call.body.get('signature'), sign({ folder: 'aspira', public_id: 'cloud-test', timestamp: ts }, 'secretABC'));
+    assert.equal(call.body.get('api_key'), '123');
+    assert.equal(fs.existsSync(tmp), false); // temp file removed
+  } finally {
+    global.fetch = realFetch;
+    delete process.env.CLOUDINARY_URL;
+  }
+});
+
+
+test('startup: the green audit guide is added once, and never brought back after that', async () => {
+  const { ensureContent, Migration } = require('../src/seed/ensure-content');
+  const done = new Set();
+  Migration.findOne = (f) => q(done.has(f.key) ? { key: f.key } : null);
+  Migration.create = async (d) => (done.add(d.key), d);
+  const upserts = [];
+  stub(models.Post, 'updateOne', async (f, u) => (upserts.push(f.slug), { upsertedCount: 1 }));
+  await ensureContent();
+  assert.deepEqual(upserts, ['what-is-a-green-audit']);
+  await ensureContent(); // second start: nothing happens
+  assert.equal(upserts.length, 1);
 });

@@ -174,6 +174,8 @@ const mediaSchema = new Schema(
     size: Number,
     alt: { type: String, trim: true, default: '' },
     folder: { type: String, default: 'general' },
+    publicId: String, // Cloudinary id, when uploads go to Cloudinary
+    resourceType: String,
   },
   { timestamps: true }
 );

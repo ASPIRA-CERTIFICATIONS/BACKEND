@@ -11,6 +11,7 @@ const path = require('path');
 const rateLimit = require('express-rate-limit');
 const { Post, CaseStudy, Resource, Enquiry } = require('../models');
 const { ah, HttpError, requireAuth, validate, UPLOAD_DIR } = require('../middleware');
+const { readStored } = require('../utils/fileStore');
 
 const s = z.string().trim();
 const optStr = s.optional().or(z.literal(''));
@@ -329,9 +330,15 @@ resources.get(
     await Resource.updateOne({ _id: found._id }, { $inc: { downloads: 1 } });
     const file = String(found.file);
     const local = localPath(file);
+    const ext = path.extname(file.split('?')[0]);
     if (local) return res.download(local, `Aspira - ${safeName(found.title)}${path.extname(local)}`);
+    const stored = file.startsWith('/uploads/') ? await readStored(file) : null;
+    if (stored) return res.attachment(`Aspira - ${safeName(found.title)}${ext}`).type(stored.mime).end(stored.data);
     if (!/^(\/|https:\/\/)/.test(file)) throw new HttpError(400, 'Invalid file location');
-    res.redirect(302, file);
+    if (!file.startsWith('https://')) return res.redirect(302, file); // a file on the website itself, e.g. /accreditation/…
+    const up = await fetch(file);
+    if (!up.ok) return res.redirect(302, file);
+    res.attachment(`Aspira - ${safeName(found.title)}${ext}`).type(up.headers.get('content-type') || 'application/octet-stream').end(Buffer.from(await up.arrayBuffer()));
   })
 );
 
@@ -360,6 +367,8 @@ resources.get(
     res.set({ 'Content-Type': type, 'Content-Disposition': 'inline', 'Cache-Control': 'no-store, private', 'X-Content-Type-Options': 'nosniff' });
     const local = localPath(r.file);
     if (local) return fs.createReadStream(local).pipe(res);
+    const stored = String(r.file).startsWith('/uploads/') ? await readStored(r.file) : null;
+    if (stored) return res.end(stored.data);
     if (!/^https:\/\//.test(r.file)) throw new HttpError(404, 'File not found');
     const up = await fetch(r.file);
     if (!up.ok) throw new HttpError(502, 'Could not load the document');

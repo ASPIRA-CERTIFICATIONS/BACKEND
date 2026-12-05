@@ -10,7 +10,8 @@ if (!process.env.JWT_SECRET || process.env.JWT_SECRET.startsWith('change-me')) {
 const PORT = Number(process.env.PORT) || 5000;
 
 connectDB()
-  .then(() => {
+  .then(async () => {
+    await require('./src/seed/ensure-content').ensureContent(); // one-time content additions (never fatal)
     createApp().listen(PORT, () => console.log(`[api] Aspira API running on http://localhost:${PORT}`));
   })
   .catch((err) => {
